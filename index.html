@@ -1,1 +1,235 @@
 
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Detetive — Arquivo de Casos & Investigação</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <div class="brand-badge">DT</div>
+      <div>
+        <h1>Detetive</h1>
+        <span>Mesa de Investigação & Arquivos de Caso</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="btnStorageStatus" class="status-pill" title="Status da sincronização na nuvem">
+        <span class="status-dot"></span>
+        <span id="storageLabel">Conectando Firebase...</span>
+      </button>
+
+      <label class="btn primary" for="pdfInput" title="Importar história completa de um arquivo PDF">
+        Importar PDF
+      </label>
+      <input type="file" id="pdfInput" accept="application/pdf" class="hidden" />
+
+      <button id="btnNewCase">+ Novo Caso Manual</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <div class="aside-top">
+        <h2>Casos Salvos</h2>
+        <span id="caseCount" style="font-size: 0.8rem; color: var(--text-muted);">0 casos</span>
+      </div>
+
+      <div id="caseList" class="case-list"></div>
+    </aside>
+
+    <main id="mainArea">
+      <div id="emptyState" class="empty-state">
+        <h2>Nenhuma história carregada ainda</h2>
+        <p>
+          O sistema <strong>Detetive</strong> está pronto e limpo. Importe um arquivo <strong>PDF</strong> com a sua história longa para extrair automaticamente capítulos, personagens com retrato em desenho e pistas — ou crie um caso do zero.
+        </p>
+        <div class="empty-actions">
+          <label class="btn primary" for="pdfInput">Importar História em PDF</label>
+          <button id="btnEmptyNewCase">Criar Caso Manual</button>
+        </div>
+      </div>
+
+      <div id="caseWorkspace" class="hidden">
+        <div class="case-header">
+          <div>
+            <div id="activeCaseTitle" class="case-title"></div>
+            <div id="activeCaseMeta" class="case-subtitle"></div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button id="btnEditCase" class="small">Editar Caso</button>
+            <button id="btnDeleteCase" class="small danger">Excluir</button>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="story">História</button>
+          <button class="tab-btn" data-tab="characters">Personagens & Retratos</button>
+          <button class="tab-btn" data-tab="clues">Pistas</button>
+          <button class="tab-btn" data-tab="solution">Acusação & Solução</button>
+        </div>
+
+        <!-- ABA HISTÓRIA -->
+        <section id="tab-story" class="panel">
+          <div class="story-controls">
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <button id="btnPrevChapter" class="small">Anterior</button>
+              <span id="chapterIndicator" style="font-size: 0.88rem; color: var(--text-muted);"></span>
+              <button id="btnNextChapter" class="small">Próximo</button>
+            </div>
+            <button id="btnAddChapter" class="small">+ Adicionar Trecho/Capítulo</button>
+          </div>
+
+          <div id="chapterHeading" class="chapter-heading"></div>
+          <div id="chapterContent" class="chapter-box"></div>
+        </section>
+
+        <!-- ABA PERSONAGENS -->
+        <section id="tab-characters" class="panel hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <h3>Suspeitos e Testemunhas</h3>
+            <button id="btnOpenAddChar" class="small primary">+ Adicionar Personagem</button>
+          </div>
+
+          <div id="addCharForm" class="hidden" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
+            <div class="form-grid">
+              <div>
+                <label>Nome do Personagem</label>
+                <input type="text" id="charNameInput" placeholder="Ex: Dr. Henrique Vasconcelos" />
+              </div>
+              <div>
+                <label>Papel no Caso</label>
+                <input type="text" id="charRoleInput" placeholder="Ex: Médico Legista / Suspeito" />
+              </div>
+              <div>
+                <label>Estilo de Desenho do Retrato</label>
+                <select id="charStyleInput">
+                  <option value="noir">Noir / Sombras</option>
+                  <option value="comic">HQ Clássica</option>
+                  <option value="sketch">Lápis / Esboço</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-bottom: 12px;">
+              <label>Descrição, Álibi e Notas</label>
+              <textarea id="charBioInput" placeholder="Escreva detalhes sobre o personagem..."></textarea>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="btnSaveChar" class="primary small">Salvar Personagem</button>
+              <button id="btnCancelChar" class="small">Cancelar</button>
+            </div>
+          </div>
+
+          <div id="charactersGrid" class="grid-cards"></div>
+        </section>
+
+        <!-- ABA PISTAS -->
+        <section id="tab-clues" class="panel hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <h3>Evidências e Pistas</h3>
+            <button id="btnOpenAddClue" class="small primary">+ Adicionar Pista</button>
+          </div>
+
+          <div id="addClueForm" class="hidden" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
+            <div class="form-grid">
+              <div>
+                <label>Título da Pista</label>
+                <input type="text" id="clueTitleInput" placeholder="Ex: Relógio parado às 23h40" />
+              </div>
+              <div>
+                <label>Local / Origem</label>
+                <input type="text" id="cluePlaceInput" placeholder="Ex: Biblioteca" />
+              </div>
+            </div>
+            <div style="margin-bottom: 12px;">
+              <label>Detalhes da Evidência</label>
+              <textarea id="clueDescInput" placeholder="Descreva o que foi encontrado..."></textarea>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="btnSaveClue" class="primary small">Salvar Pista</button>
+              <button id="btnCancelClue" class="small">Cancelar</button>
+            </div>
+          </div>
+
+          <div id="cluesGrid" class="grid-cards"></div>
+        </section>
+
+        <!-- ABA SOLUÇÃO -->
+        <section id="tab-solution" class="panel hidden">
+          <h3 style="margin-bottom: 12px;">Encerrar Investigação</h3>
+          <div class="form-grid">
+            <div>
+              <label>Quem você acusa?</label>
+              <input type="text" id="accusedInput" placeholder="Digite o nome do culpado..." />
+            </div>
+          </div>
+          <div style="margin-bottom: 14px;">
+            <label>Sua Dedução / Motivo</label>
+            <textarea id="deductionInput" placeholder="Explique como as pistas ligam o culpado ao crime..."></textarea>
+          </div>
+          <button id="btnVerifySolution" class="primary">Verificar Conclusão</button>
+
+          <div id="solutionResult" style="margin-top: 18px; padding: 14px; border-radius: 10px; border: 1px solid var(--border); display: none;"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL REVISÃO DE PDF / EDIÇÃO DE CASO -->
+  <div id="caseModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="caseModalTitle">Novo Caso</h3>
+        <button id="btnCloseCaseModal" class="small">Fechar</button>
+      </div>
+
+      <div class="form-grid">
+        <div>
+          <label>Título do Caso</label>
+          <input type="text" id="modalCaseTitle" placeholder="Ex: O Mistério do Farol" />
+        </div>
+        <div>
+          <label>Culpado / Solução Oficial</label>
+          <input type="text" id="modalCaseCulprit" placeholder="Ex: Capitão Tavares" />
+        </div>
+      </div>
+
+      <div style="margin-bottom: 12px;">
+        <label>História Completa (separe capítulos com linhas em branco ou títulos como "Capítulo 1", "Ato I", etc.)</label>
+        <textarea id="modalCaseStory" style="min-height: 220px;" placeholder="Cole ou revise aqui o texto longo da história..."></textarea>
+      </div>
+
+      <div class="form-grid">
+        <div>
+          <label>Personagens Detectados / Extras (1 por linha: Nome | Papel | Descrição)</label>
+          <textarea id="modalCaseChars" placeholder="Ex: Clara | Governanta | Estava na cozinha às 23h"></textarea>
+        </div>
+        <div>
+          <label>Pistas Detectadas / Extras (1 por linha: Título | Local | Descrição)</label>
+          <textarea id="modalCaseClues" placeholder="Ex: Chave mestra | Jardim | Encontrada perto do portão"></textarea>
+        </div>
+      </div>
+
+      <div style="margin-bottom: 12px;">
+        <label>Explicação Oficial da Solução</label>
+        <textarea id="modalCaseSolutionNotes" placeholder="Resumo de como o crime aconteceu..."></textarea>
+      </div>
+
+      <div class="modal-foot">
+        <button id="btnCancelCaseModal">Cancelar</button>
+        <button id="btnSaveCaseModal" class="primary">Salvar Caso</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
