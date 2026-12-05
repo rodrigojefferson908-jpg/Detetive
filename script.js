@@ -1,4 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+
 import {
   getFirestore,
   collection,
@@ -8,351 +9,327 @@ import {
   getDocs
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
+/* =========================================================
+   CONFIGURAÇÃO FIREBASE
+========================================================= */
+
 const firebaseConfig = {
-  apiKey: "AIzaSyB_FXEqDdBO_uVXwOaZ9aLb_ugvBirrtss",
-  authDomain: "detetive-25e68.firebaseapp.com",
-  projectId: "detetive-25e68",
-  storageBucket: "detetive-25e68.firebasestorage.app",
-  messagingSenderId: "858442276672",
-  appId: "1:858442276672:web:d2aa20416ea9ac367de4a5"
+  apiKey: "SUA_API_KEY",
+  authDomain: "SEU_PROJETO.firebaseapp.com",
+  projectId: "SEU_PROJECT_ID",
+  storageBucket: "SEU_PROJETO.firebasestorage.app",
+  messagingSenderId: "SEU_SENDER_ID",
+  appId: "SEU_APP_ID"
 };
 
-if (window.pdfjsLib) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-}
-
-const LOCAL_CASES_KEY = "detetive_cases_v1";
+const LOCAL_KEY = "detetive_cases_v1";
 const COLLECTION_NAME = "detective_cases";
 
 let db = null;
-let cloudConnected = false;
+let firebaseReady = false;
 
-let state = {
+/* =========================================================
+   ESTADO DA APLICAÇÃO
+========================================================= */
+
+const state = {
   cases: [],
   activeCaseId: null,
   activeChapterIndex: 0,
-  editingCaseId: null
+  editingCaseId: null,
+  editingCharacterId: null,
+  editingClueId: null
 };
 
-const $ = (id) => document.getElementById(id);
+/* =========================================================
+   ELEMENTOS
+========================================================= */
 
-function showToast(msg) {
-  const toast = $("toast");
-  toast.textContent = msg;
-  toast.classList.add("show");
-  clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => toast.classList.remove("show"), 2800);
+const $ = id => document.getElementById(id);
+
+const elements = {
+  caseList: $("caseList"),
+  caseCount: $("caseCount"),
+  emptyState: $("emptyState"),
+  caseWorkspace: $("caseWorkspace"),
+
+  activeCaseTitle: $("activeCaseTitle"),
+  activeCaseMeta: $("activeCaseMeta"),
+
+  chapterIndicator: $("chapterIndicator"),
+  chapterHeading: $("chapterHeading"),
+  chapterContent: $("chapterContent"),
+
+  charactersGrid: $("charactersGrid"),
+  cluesGrid: $("cluesGrid"),
+
+  caseModal: $("caseModal"),
+  toast: $("toast"),
+
+  pdfInput: $("pdfInput"),
+  storageLabel: $("storageLabel"),
+
+  addCharForm: $("addCharForm"),
+  addClueForm: $("addClueForm"),
+
+  solutionResult: $("solutionResult")
+};
+
+/* =========================================================
+   UTILITÁRIOS
+========================================================= */
+
+function uid() {
+  return crypto.randomUUID?.() ||
+    `id_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
-function escapeHtml(str = "") {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function escapeHTML(value = "") {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[char]);
 }
 
-function setCloudStatus(connected, text) {
-  cloudConnected = connected;
-  const pill = $("btnStorageStatus");
-  const label = $("storageLabel");
-  pill.classList.toggle("cloud", connected);
-  label.textContent = text;
-}
+function notify(message) {
+  elements.toast.textContent = message;
+  elements.toast.classList.add("show");
 
-function initFirebase() {
-  try {
-    const app = initializeApp(firebaseConfig);
-    db = getFirestore(app);
-    setCloudStatus(true, "Firebase Conectado");
-  } catch (err) {
-    console.error("Erro ao iniciar Firebase:", err);
-    setCloudStatus(false, "Modo Local (Offline)");
-  }
-}
+  clearTimeout(notify.timer);
 
-function generateDrawingPortrait(name = "Suspeito", style = "noir") {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const h = Math.abs(hash);
-
-  const skinTones = ["#f2cbb0", "#e0ac84", "#c6865c", "#8d5536", "#5e3824"];
-  const hairColors = ["#1c1d24", "#4a3222", "#7c5334", "#c99e48", "#8d929e"];
-  const bgColors = ["#181c28", "#221b24", "#182422", "#261e17"];
-
-  const skin = skinTones[h % skinTones.length];
-  const hair = hairColors[(h >> 3) % hairColors.length];
-  const bg = bgColors[(h >> 5) % bgColors.length];
-  const hairStyle = h % 4;
-  const hasGlasses = (h % 3) === 0;
-  const strokeColor = style === "sketch" ? "#cbd5e1" : "#0b0d12";
-  const strokeWidth = style === "comic" ? 3.2 : 2.2;
-
-  const glassesSvg = hasGlasses
-    ? `<g stroke="${strokeColor}" stroke-width="2" fill="rgba(255,255,255,0.08)">
-         <rect x="64" y="76" width="26" height="16" rx="4" />
-         <rect x="110" y="76" width="26" height="16" rx="4" />
-         <line x1="90" y1="84" x2="110" y2="84" />
-       </g>`
-    : "";
-
-  let hairSvg = "";
-  if (hairStyle === 0) {
-    hairSvg = `<path d="M58 76 C58 36, 142 36, 142 76 C136 52, 64 52, 58 76 Z" fill="${hair}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />`;
-  } else if (hairStyle === 1) {
-    hairSvg = `<path d="M56 86 C54 34, 146 34, 144 86 L138 118 L128 80 C115 58, 85 58, 72 80 L62 118 Z" fill="${hair}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />`;
-  } else if (hairStyle === 2) {
-    hairSvg = `<path d="M62 72 C64 42, 136 42, 138 72 L134 62 L66 62 Z" fill="${hair}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />`;
-  } else {
-    hairSvg = `<path d="M58 80 C62 38, 138 38, 142 80 C125 60, 75 60, 58 80 Z" fill="${hair}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />`;
-  }
-
-  const noirOverlay = style === "noir"
-    ? `<polygon points="0,0 115,0 65,180 0,180" fill="rgba(0,0,0,0.22)" />`
-    : "";
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180">
-    <rect width="200" height="180" fill="${bg}" />
-    <circle cx="100" cy="86" r="62" fill="rgba(224,159,62,0.08)" />
-    <path d="M36 180 C42 138, 72 128, 100 128 C128 128, 158 138, 164 180 Z" fill="#2a3142" stroke="${strokeColor}" stroke-width="${strokeWidth}" />
-    <polygon points="100,130 82,180 118,180" fill="#e5e9f0" stroke="${strokeColor}" stroke-width="1.6" />
-    <polygon points="100,136 93,165 100,178 107,165" fill="#c83e37" />
-    <rect x="86" y="106" width="28" height="26" rx="6" fill="${skin}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />
-    <path d="M64 72 C64 46, 136 46, 136 72 C136 102, 118 118, 100 118 C82 118, 64 102, 64 72 Z" fill="${skin}" stroke="${strokeColor}" stroke-width="${strokeWidth}" />
-    <circle cx="77" cy="84" r="4.2" fill="${strokeColor}" />
-    <circle cx="123" cy="84" r="4.2" fill="${strokeColor}" />
-    <circle cx="78.4" cy="82.6" r="1.4" fill="#fff" />
-    <circle cx="124.4" cy="82.6" r="1.4" fill="#fff" />
-    <line x1="68" y1="73" x2="86" y2="75" stroke="${strokeColor}" stroke-width="2.4" stroke-linecap="round" />
-    <line x1="114" y1="75" x2="132" y2="73" stroke="${strokeColor}" stroke-width="2.4" stroke-linecap="round" />
-    <path d="M100 82 L96 96 L103 97" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-    <path d="M88 105 Q100 111 112 105" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linecap="round" />
-    ${glassesSvg}
-    ${hairSvg}
-    ${noirOverlay}
-  </svg>`;
-
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-}
-
-function splitStoryIntoChapters(rawText = "") {
-  const cleaned = rawText.replace(/\r\n/g, "\n").trim();
-  if (!cleaned) {
-    return [{ title: "Capítulo 1", content: "História ainda não preenchida." }];
-  }
-
-  const chapterRegex = /(?:^|\n)((?:cap[íi]tulo|ato|parte|epis[óo]dio|cena)\s+[^\n]+)/gi;
-  const matches = [...cleaned.matchAll(chapterRegex)];
-
-  if (matches.length >= 2) {
-    const chapters = [];
-    for (let i = 0; i < matches.length; i++) {
-      const start = matches[i].index + (matches[i][0].startsWith("\n") ? 1 : 0);
-      const end = i + 1 < matches.length
-        ? matches[i + 1].index + (matches[i + 1][0].startsWith("\n") ? 1 : 0)
-        : cleaned.length;
-      const block = cleaned.slice(start, end).trim();
-      const lines = block.split("\n");
-      const title = lines.shift().trim();
-      const content = lines.join("\n").trim() || block;
-      chapters.push({ title, content });
-    }
-    return chapters;
-  }
-
-  const paragraphs = cleaned.split(/\n\s*\n/).filter(Boolean);
-  if (paragraphs.length <= 4) {
-    return [{ title: "Relato Completo", content: cleaned }];
-  }
-
-  const chunkSize = Math.ceil(paragraphs.length / 4);
-  const chapters = [];
-  for (let i = 0; i < paragraphs.length; i += chunkSize) {
-    const idx = Math.floor(i / chunkSize) + 1;
-    chapters.push({
-      title: `Parte ${idx}`,
-      content: paragraphs.slice(i, i + chunkSize).join("\n\n")
-    });
-  }
-  return chapters;
-}
-
-function parsePdfTextToCase(fullText, fileName) {
-  const lines = fullText.split("\n").map((l) => l.trim()).filter(Boolean);
-  const baseTitle = fileName.replace(/\.pdf$/i, "").replace(/[-_]+/g, " ").trim() || "Caso Importado";
-  const title = lines[0] && lines[0].length <= 85 ? lines[0] : baseTitle;
-
-  const characters = [];
-  const clues = [];
-  const seenChars = new Set();
-  const seenClues = new Set();
-
-  for (const line of lines) {
-    const charMatch = line.match(/^(?:personagem|suspeito|testemunha|v[íi]tima|detetive)\s*[:\-]\s*(.+)$/i);
-    if (charMatch) {
-      const parts = charMatch[1].split("|").map((s) => s.trim());
-      const name = parts[0];
-      if (name && !seenChars.has(name.toLowerCase())) {
-        seenChars.add(name.toLowerCase());
-        characters.push({
-          id: crypto.randomUUID(),
-          name,
-          role: parts[1] || "Envolvido",
-          bio: parts[2] || line,
-          style: "noir",
-          portrait: generateDrawingPortrait(name, "noir")
-        });
-      }
-    }
-
-    const clueMatch = line.match(/^(?:pista|evid[êe]ncia|prova)\s*[:\-]\s*(.+)$/i);
-    if (clueMatch) {
-      const parts = clueMatch[1].split("|").map((s) => s.trim());
-      const cTitle = parts[0];
-      if (cTitle && !seenClues.has(cTitle.toLowerCase())) {
-        seenClues.add(cTitle.toLowerCase());
-        clues.push({
-          id: crypto.randomUUID(),
-          title: cTitle,
-          place: parts[1] || "Cena do Caso",
-          description: parts[2] || line,
-          found: false
-        });
-      }
-    }
-  }
-
-  let culprit = "";
-  let solutionNotes = "";
-  const solMatch = fullText.match(/(?:solu[çc][ãa]o|culpado|desfecho)\s*[:\-]\s*([^\n]+)/i);
-  if (solMatch) {
-    culprit = solMatch[1].trim();
-    solutionNotes = solMatch[0].trim();
-  }
-
-  return {
-    title,
-    storyText: fullText.trim(),
-    characters,
-    clues,
-    culprit,
-    solutionNotes
-  };
-}
-
-async function handlePdfUpload(event) {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
-
-  if (!window.pdfjsLib) {
-    showToast("PDF.js não carregou. Verifique a internet.");
-    return;
-  }
-
-  try {
-    showToast("Lendo arquivo PDF...");
-    const buffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    let extracted = "";
-
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-      const page = await pdf.getPage(pageNum);
-      const content = await page.getTextContent();
-      const pageText = content.items.map((item) => item.str).join(" ");
-      extracted += `\n\n${pageText}`;
-    }
-
-    const parsed = parsePdfTextToCase(extracted, file.name);
-    openCaseModal(null, parsed);
-    showToast(`PDF lido (${pdf.numPages} páginas). Revise e salve.`);
-  } catch (err) {
-    console.error(err);
-    showToast("Erro ao ler o arquivo PDF.");
-  }
-}
-
-function saveLocalCases() {
-  localStorage.setItem(LOCAL_CASES_KEY, JSON.stringify(state.cases));
-}
-
-async function persistCase(caseObj) {
-  const idx = state.cases.findIndex((c) => c.id === caseObj.id);
-  if (idx >= 0) {
-    state.cases[idx] = caseObj;
-  } else {
-    state.cases.unshift(caseObj);
-  }
-  saveLocalCases();
-
-  if (db) {
-    try {
-      await setDoc(doc(db, COLLECTION_NAME, caseObj.id), caseObj);
-      setCloudStatus(true, "Firebase Sincronizado");
-    } catch (err) {
-      console.error("Erro ao salvar no Firestore:", err);
-      setCloudStatus(false, "Local (Erro Firestore)");
-      showToast("Salvo no navegador; verifique as regras do Firestore.");
-    }
-  }
-}
-
-async function deleteCase(caseId) {
-  state.cases = state.cases.filter((c) => c.id !== caseId);
-  saveLocalCases();
-
-  if (db) {
-    try {
-      await deleteDoc(doc(db, COLLECTION_NAME, caseId));
-    } catch (err) {
-      console.error("Erro ao excluir no Firestore:", err);
-    }
-  }
-
-  state.activeCaseId = state.cases[0]?.id || null;
-  state.activeChapterIndex = 0;
-  renderAll();
-  showToast("Caso excluído.");
-}
-
-async function loadCases() {
-  const rawLocal = localStorage.getItem(LOCAL_CASES_KEY);
-  if (rawLocal) {
-    try {
-      state.cases = JSON.parse(rawLocal) || [];
-    } catch {
-      state.cases = [];
-    }
-  }
-
-  if (db) {
-    try {
-      const snap = await getDocs(collection(db, COLLECTION_NAME));
-      const cloudCases = [];
-      snap.forEach((docSnap) => cloudCases.push(docSnap.data()));
-      if (cloudCases.length) {
-        state.cases = cloudCases;
-        saveLocalCases();
-      }
-      setCloudStatus(true, "Firebase Conectado");
-    } catch (err) {
-      console.error("Erro ao carregar do Firestore:", err);
-      setCloudStatus(false, "Local (Regras Firestore)");
-    }
-  }
-
-  if (state.cases.length && !state.activeCaseId) {
-    state.activeCaseId = state.cases[0].id;
-  }
-  renderAll();
+  notify.timer = setTimeout(() => {
+    elements.toast.classList.remove("show");
+  }, 3200);
 }
 
 function getActiveCase() {
-  return state.cases.find((c) => c.id === state.activeCaseId) || null;
+  return state.cases.find(c => c.id === state.activeCaseId);
 }
+
+function formatDate(date) {
+  return new Date(date).toLocaleDateString("pt-BR");
+}
+
+function safeImage(src) {
+  if (typeof src !== "string") return "";
+
+  if (
+    src.startsWith("data:image/svg+xml") ||
+    src.startsWith("data:image/png") ||
+    src.startsWith("data:image/jpeg")
+  ) {
+    return src;
+  }
+
+  return "";
+}
+
+/* =========================================================
+   FIREBASE E ARMAZENAMENTO
+========================================================= */
+
+function updateStorageStatus(connected, message) {
+  elements.storageLabel.textContent = message;
+
+  const button = $("btnStorageStatus");
+
+  if (button) {
+    button.classList.toggle("connected", connected);
+    button.classList.toggle("disconnected", !connected);
+  }
+}
+
+function saveLocal() {
+  localStorage.setItem(LOCAL_KEY, JSON.stringify(state.cases));
+}
+
+async function saveCloud(caseData) {
+  if (!firebaseReady || !db) return false;
+
+  try {
+    await setDoc(
+      doc(db, COLLECTION_NAME, caseData.id),
+      caseData
+    );
+
+    return true;
+  } catch (error) {
+    console.error("Erro ao salvar na nuvem:", error);
+    updateStorageStatus(false, "Erro na sincronização");
+    return false;
+  }
+}
+
+async function persistCase(caseData) {
+  saveLocal();
+
+  if (firebaseReady) {
+    const success = await saveCloud(caseData);
+
+    if (success) {
+      updateStorageStatus(true, "Firebase conectado");
+    }
+  }
+}
+
+async function initFirebase() {
+  try {
+    const app = initializeApp(firebaseConfig);
+    db = getFirestore(app);
+
+    const snapshot = await getDocs(
+      collection(db, COLLECTION_NAME)
+    );
+
+    const cloudCases = snapshot.docs.map(item => ({
+      ...item.data(),
+      id: item.id
+    }));
+
+    const localCases = JSON.parse(
+      localStorage.getItem(LOCAL_KEY) || "[]"
+    );
+
+    const merged = new Map();
+
+    localCases.forEach(c => merged.set(c.id, c));
+    cloudCases.forEach(c => merged.set(c.id, c));
+
+    state.cases = Array.from(merged.values());
+
+    firebaseReady = true;
+
+    saveLocal();
+
+    updateStorageStatus(true, "Firebase conectado");
+
+    renderAll();
+  } catch (error) {
+    console.warn("Firebase indisponível:", error);
+
+    firebaseReady = false;
+
+    state.cases = JSON.parse(
+      localStorage.getItem(LOCAL_KEY) || "[]"
+    );
+
+    updateStorageStatus(false, "Modo local");
+
+    renderAll();
+  }
+}
+
+/* =========================================================
+   CAPÍTULOS
+========================================================= */
+
+function splitStoryIntoChapters(story = "") {
+  const text = String(story).trim();
+
+  if (!text) {
+    return [{
+      id: uid(),
+      title: "Registro inicial",
+      content: "Nenhum relato foi registrado."
+    }];
+  }
+
+  const lines = text.split(/\r?\n/);
+
+  const chapters = [];
+  let currentTitle = "";
+  let currentContent = [];
+
+  const headingRegex =
+    /^(cap[ií]tulo\s+\w+|ato\s+[ivxlcdm]+|parte\s+\w+|pr[oó]logo|ep[ií]logo|introdu[cç][aã]o)\s*[:—-]?\s*(.*)$/i;
+
+  function pushChapter() {
+    const content = currentContent.join("\n").trim();
+
+    if (content || currentTitle) {
+      chapters.push({
+        id: uid(),
+        title: currentTitle || `Capítulo ${chapters.length + 1}`,
+        content
+      });
+    }
+  }
+
+  for (const line of lines) {
+    const match = line.trim().match(headingRegex);
+
+    if (match) {
+      pushChapter();
+
+      currentTitle = `${match[1]} ${match[2]}`.trim();
+      currentContent = [];
+    } else {
+      currentContent.push(line);
+    }
+  }
+
+  pushChapter();
+
+  if (chapters.length === 0) {
+    return [{
+      id: uid(),
+      title: "História completa",
+      content: text
+    }];
+  }
+
+  return chapters;
+}
+
+/* =========================================================
+   RETRATOS
+========================================================= */
+
+function generateDrawingPortrait(name, style = "noir") {
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(word => word[0].toUpperCase())
+    .join("");
+
+  const backgrounds = {
+    noir: "#17191f",
+    comic: "#34302a",
+    sketch: "#d8d0bd"
+  };
+
+  const foregrounds = {
+    noir: "#d8c9a7",
+    comic: "#f0c35d",
+    sketch: "#35312b"
+  };
+
+  const bg = backgrounds[style] || backgrounds.noir;
+  const fg = foregrounds[style] || foregrounds.noir;
+
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="400" height="480" viewBox="0 0 400 480">
+      <rect width="400" height="480" fill="${bg}"/>
+      <circle cx="200" cy="150" r="90" fill="${fg}" opacity=".12"/>
+      <path d="M65 480 Q70 300 200 300 Q330 300 335 480" fill="${fg}" opacity=".18"/>
+      <circle cx="200" cy="170" r="65" fill="${fg}" opacity=".25"/>
+      <text x="200" y="205" font-family="Georgia,serif" font-size="62" text-anchor="middle" fill="${fg}">${escapeHTML(initials)}</text>
+      <path d="M20 20 H380 V460 H20 Z" fill="none" stroke="${fg}" stroke-opacity=".4" stroke-width="2"/>
+      <text x="200" y="435" font-family="Georgia,serif" font-size="16" text-anchor="middle" fill="${fg}">ARQUIVO CONFIDENCIAL</text>
+    </svg>
+  `;
+
+  return "data:image/svg+xml;charset=UTF-8," +
+    encodeURIComponent(svg);
+}
+
+/* =========================================================
+   RENDERIZAÇÃO GERAL
+========================================================= */
 
 function renderAll() {
   renderCaseList();
@@ -360,409 +337,904 @@ function renderAll() {
 }
 
 function renderCaseList() {
-  const list = $("caseList");
-  $("caseCount").textContent = `${state.cases.length} ${state.cases.length === 1 ? "caso" : "casos"}`;
+  elements.caseList.innerHTML = "";
+
+  elements.caseCount.textContent =
+    `${state.cases.length} ${state.cases.length === 1 ? "caso" : "casos"}`;
 
   if (!state.cases.length) {
-    list.innerHTML = `<div style="font-size: 0.84rem; color: var(--text-muted); padding: 10px 4px;">Nenhum caso cadastrado ainda.</div>`;
+    elements.caseList.innerHTML = `
+      <div class="sidebar-empty">
+        Nenhum arquivo registrado.
+      </div>
+    `;
     return;
   }
 
-  list.innerHTML = state.cases.map((c) => {
-    const active = c.id === state.activeCaseId ? "active" : "";
-    const chCount = (c.chapters || []).length;
-    const clueCount = (c.clues || []).length;
-    return `
-      <div class="case-item ${active}" data-id="${c.id}">
-        <div class="case-item-title">${escapeHtml(c.title)}</div>
-        <div class="case-item-meta">
-          <span>${chCount} ${chCount === 1 ? "parte" : "partes"}</span>
-          <span>${clueCount} ${clueCount === 1 ? "pista" : "pistas"}</span>
-        </div>
-      </div>
-    `;
-  }).join("");
+  state.cases.forEach(c => {
+    const button = document.createElement("button");
 
-  list.querySelectorAll(".case-item").forEach((el) => {
-    el.addEventListener("click", () => {
-      state.activeCaseId = el.dataset.id;
+    button.type = "button";
+
+    button.className =
+      "case-list-item" +
+      (c.id === state.activeCaseId ? " active" : "");
+
+    button.innerHTML = `
+      <span class="case-list-icon">▤</span>
+      <span class="case-list-info">
+        <strong>${escapeHTML(c.title)}</strong>
+        <small>${escapeHTML(c.culprit ? "Caso registrado" : "Em investigação")}</small>
+      </span>
+    `;
+
+    button.addEventListener("click", () => {
+      state.activeCaseId = c.id;
       state.activeChapterIndex = 0;
-      $("solutionResult").style.display = "none";
       renderAll();
     });
+
+    elements.caseList.appendChild(button);
   });
 }
 
 function renderWorkspace() {
-  const activeCase = getActiveCase();
-  if (!activeCase) {
-    $("emptyState").classList.remove("hidden");
-    $("caseWorkspace").classList.add("hidden");
+  const c = getActiveCase();
+
+  if (!c) {
+    elements.emptyState.classList.remove("hidden");
+    elements.caseWorkspace.classList.add("hidden");
     return;
   }
 
-  $("emptyState").classList.add("hidden");
-  $("caseWorkspace").classList.remove("hidden");
+  elements.emptyState.classList.add("hidden");
+  elements.caseWorkspace.classList.remove("hidden");
 
-  $("activeCaseTitle").textContent = activeCase.title;
-  $("activeCaseMeta").textContent =
-    `${(activeCase.characters || []).length} personagens • ${(activeCase.clues || []).length} pistas`;
+  elements.activeCaseTitle.textContent = c.title;
 
-  renderStoryTab(activeCase);
-  renderCharactersTab(activeCase);
-  renderCluesTab(activeCase);
+  elements.activeCaseMeta.textContent =
+    `Aberto em ${formatDate(c.createdAt)} • ${c.characters.length} personagens • ${c.clues.length} evidências`;
+
+  renderStoryTab();
+  renderCharacters();
+  renderClues();
 }
 
-function renderStoryTab(activeCase) {
-  const chapters = activeCase.chapters && activeCase.chapters.length
-    ? activeCase.chapters
-    : splitStoryIntoChapters(activeCase.storyText || "");
+/* =========================================================
+   HISTÓRIA
+========================================================= */
 
-  if (state.activeChapterIndex >= chapters.length) {
-    state.activeChapterIndex = 0;
+function getChapters(c) {
+  if (!Array.isArray(c.chapters) || !c.chapters.length) {
+    c.chapters = splitStoryIntoChapters(c.story || "");
   }
 
-  const current = chapters[state.activeChapterIndex];
-  $("chapterIndicator").textContent = `Parte ${state.activeChapterIndex + 1} de ${chapters.length}`;
-  $("chapterHeading").textContent = current.title;
-  $("chapterContent").textContent = current.content;
-
-  $("btnPrevChapter").disabled = state.activeChapterIndex === 0;
-  $("btnNextChapter").disabled = state.activeChapterIndex >= chapters.length - 1;
+  return c.chapters;
 }
 
-function renderCharactersTab(activeCase) {
-  const grid = $("charactersGrid");
-  const chars = activeCase.characters || [];
+function renderStoryTab() {
+  const c = getActiveCase();
 
-  if (!chars.length) {
-    grid.innerHTML = `<p style="color: var(--text-muted); margin-top: 12px;">Nenhum personagem adicionado neste caso ainda.</p>`;
+  if (!c) return;
+
+  const chapters = getChapters(c);
+
+  state.activeChapterIndex = Math.max(
+    0,
+    Math.min(state.activeChapterIndex, chapters.length - 1)
+  );
+
+  const chapter = chapters[state.activeChapterIndex];
+
+  elements.chapterIndicator.textContent =
+    `CAPÍTULO ${state.activeChapterIndex + 1} / ${chapters.length}`;
+
+  elements.chapterHeading.textContent = chapter.title;
+
+  elements.chapterContent.textContent = chapter.content;
+
+  $("btnPrevChapter").disabled =
+    state.activeChapterIndex === 0;
+
+  $("btnNextChapter").disabled =
+    state.activeChapterIndex >= chapters.length - 1;
+}
+
+/* =========================================================
+   PERSONAGENS
+========================================================= */
+
+function renderCharacters() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  elements.charactersGrid.innerHTML = "";
+
+  if (!c.characters.length) {
+    elements.charactersGrid.innerHTML =
+      `<p class="empty-message">Nenhum personagem cadastrado.</p>`;
     return;
   }
 
-  grid.innerHTML = chars.map((ch) => {
-    const imgSrc = ch.portrait || generateDrawingPortrait(ch.name, ch.style || "noir");
-    return `
-      <div class="char-card">
-        <div class="portrait-wrap">
-          <img src="${imgSrc}" alt="Retrato em desenho de ${escapeHtml(ch.name)}" />
-        </div>
-        <div class="char-role">${escapeHtml(ch.role || "Envolvido")}</div>
-        <div class="char-name">${escapeHtml(ch.name)}</div>
-        <div class="char-bio">${escapeHtml(ch.bio || "Sem observações.")}</div>
-        <div style="display: flex; gap: 6px; margin-top: auto;">
-          <button class="small" data-action="style" data-id="${ch.id}">Trocar Traço</button>
-          <button class="small danger" data-action="remove" data-id="${ch.id}">Remover</button>
-        </div>
+  c.characters.forEach(character => {
+    const card = document.createElement("article");
+
+    card.className = "character-card";
+
+    const image = safeImage(character.portrait);
+
+    card.innerHTML = `
+      <div class="character-portrait">
+        ${image
+          ? `<img src="${image}" alt="Retrato de ${escapeHTML(character.name)}">`
+          : `<div class="portrait-placeholder">${escapeHTML(character.name.slice(0, 1))}</div>`
+        }
+      </div>
+
+      <div class="character-info">
+        <span class="section-eyebrow">${escapeHTML(character.role || "PERSONAGEM")}</span>
+        <h4>${escapeHTML(character.name)}</h4>
+        <p>${escapeHTML(character.bio || "Sem observações registradas.")}</p>
+      </div>
+
+      <div class="card-actions">
+        <button type="button" class="small" data-action="edit">Editar</button>
+        <button type="button" class="small danger" data-action="delete">Excluir</button>
       </div>
     `;
-  }).join("");
 
-  grid.querySelectorAll("button[data-action='style']").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const c = getActiveCase();
-      if (!c) return;
-      const styles = ["noir", "comic", "sketch"];
-      const ch = (c.characters || []).find((item) => item.id === btn.dataset.id);
-      if (!ch) return;
-      const nextStyle = styles[(styles.indexOf(ch.style || "noir") + 1) % styles.length];
-      ch.style = nextStyle;
-      ch.portrait = generateDrawingPortrait(ch.name, nextStyle);
-      await persistCase(c);
-      renderCharactersTab(c);
-    });
-  });
+    card.querySelector('[data-action="edit"]').onclick = () =>
+      editCharacter(character.id);
 
-  grid.querySelectorAll("button[data-action='remove']").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const c = getActiveCase();
-      if (!c) return;
-      c.characters = (c.characters || []).filter((item) => item.id !== btn.dataset.id);
-      await persistCase(c);
-      renderWorkspace();
-    });
+    card.querySelector('[data-action="delete"]').onclick = () =>
+      deleteCharacter(character.id);
+
+    elements.charactersGrid.appendChild(card);
   });
 }
 
-function renderCluesTab(activeCase) {
-  const grid = $("cluesGrid");
-  const clues = activeCase.clues || [];
+function openCharacterForm(character = null) {
+  state.editingCharacterId = character?.id || null;
 
-  if (!clues.length) {
-    grid.innerHTML = `<p style="color: var(--text-muted); margin-top: 12px;">Nenhuma pista registrada neste caso ainda.</p>`;
+  $("charNameInput").value = character?.name || "";
+  $("charRoleInput").value = character?.role || "";
+  $("charStyleInput").value = character?.style || "noir";
+  $("charBioInput").value = character?.bio || "";
+
+  $("btnSaveChar").textContent =
+    character ? "Salvar Alterações" : "Salvar Personagem";
+
+  elements.addCharForm.classList.remove("hidden");
+
+  $("charNameInput").focus();
+}
+
+function editCharacter(id) {
+  const c = getActiveCase();
+  const character = c.characters.find(item => item.id === id);
+
+  if (character) openCharacterForm(character);
+}
+
+async function deleteCharacter(id) {
+  if (!confirm("Deseja excluir este personagem?")) return;
+
+  const c = getActiveCase();
+
+  c.characters = c.characters.filter(item => item.id !== id);
+
+  await persistCase(c);
+
+  renderAll();
+  notify("Personagem excluído.");
+}
+
+async function saveCharacter() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  const name = $("charNameInput").value.trim();
+
+  if (!name) {
+    notify("Informe o nome do personagem.");
     return;
   }
 
-  grid.innerHTML = clues.map((cl) => `
-    <div class="clue-card ${cl.found ? "found" : ""}">
-      <span class="clue-tag">${cl.found ? "Analisada" : "Nova Pista"}</span>
-      <div class="char-name">${escapeHtml(cl.title)}</div>
-      <div style="font-size: 0.8rem; color: var(--accent);">${escapeHtml(cl.place || "Local não informado")}</div>
-      <div class="char-bio">${escapeHtml(cl.description || "")}</div>
-      <div style="display: flex; gap: 6px; margin-top: auto;">
-        <button class="small" data-action="toggle" data-id="${cl.id}">${cl.found ? "Desmarcar" : "Marcar Analisada"}</button>
-        <button class="small danger" data-action="remove" data-id="${cl.id}">Remover</button>
+  const id = state.editingCharacterId;
+
+  const existing = c.characters.find(item => item.id === id);
+
+  const character = {
+    id: id || uid(),
+    name,
+    role: $("charRoleInput").value.trim(),
+    style: $("charStyleInput").value,
+    bio: $("charBioInput").value.trim(),
+    portrait: existing?.portrait ||
+      generateDrawingPortrait(name, $("charStyleInput").value)
+  };
+
+  if (existing) {
+    Object.assign(existing, character);
+  } else {
+    c.characters.push(character);
+  }
+
+  await persistCase(c);
+
+  elements.addCharForm.classList.add("hidden");
+
+  state.editingCharacterId = null;
+
+  renderAll();
+  notify("Personagem salvo com sucesso.");
+}
+
+/* =========================================================
+   EVIDÊNCIAS
+========================================================= */
+
+function renderClues() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  elements.cluesGrid.innerHTML = "";
+
+  if (!c.clues.length) {
+    elements.cluesGrid.innerHTML =
+      `<p class="empty-message">Nenhuma evidência registrada.</p>`;
+    return;
+  }
+
+  c.clues.forEach(clue => {
+    const card = document.createElement("article");
+
+    card.className =
+      "clue-card" + (clue.analyzed ? " analyzed" : "");
+
+    card.innerHTML = `
+      <div class="clue-info">
+        <span class="section-eyebrow">${escapeHTML(clue.place || "LOCAL NÃO INFORMADO")}</span>
+        <h4>${escapeHTML(clue.title)}</h4>
+        <p>${escapeHTML(clue.description || "Sem descrição.")}</p>
       </div>
-    </div>
-  `).join("");
 
-  grid.querySelectorAll("button[data-action='toggle']").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const c = getActiveCase();
-      if (!c) return;
-      const cl = (c.clues || []).find((item) => item.id === btn.dataset.id);
-      if (!cl) return;
-      cl.found = !cl.found;
-      await persistCase(c);
-      renderCluesTab(c);
-    });
-  });
+      <div class="clue-status">
+        ${clue.analyzed ? "ANALISADA" : "PENDENTE"}
+      </div>
 
-  grid.querySelectorAll("button[data-action='remove']").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const c = getActiveCase();
-      if (!c) return;
-      c.clues = (c.clues || []).filter((item) => item.id !== btn.dataset.id);
-      await persistCase(c);
-      renderWorkspace();
-    });
+      <div class="card-actions">
+        <button type="button" class="small" data-action="toggle">
+          ${clue.analyzed ? "Desmarcar" : "Marcar analisada"}
+        </button>
+
+        <button type="button" class="small" data-action="edit">Editar</button>
+
+        <button type="button" class="small danger" data-action="delete">
+          Excluir
+        </button>
+      </div>
+    `;
+
+    card.querySelector('[data-action="toggle"]').onclick = () =>
+      toggleClue(clue.id);
+
+    card.querySelector('[data-action="edit"]').onclick = () =>
+      editClue(clue.id);
+
+    card.querySelector('[data-action="delete"]').onclick = () =>
+      deleteClue(clue.id);
+
+    elements.cluesGrid.appendChild(card);
   });
 }
 
-function openCaseModal(existingCase = null, prefill = null) {
-  state.editingCaseId = existingCase ? existingCase.id : null;
-  $("caseModalTitle").textContent = existingCase ? "Editar Caso" : "Novo Caso";
+function openClueForm(clue = null) {
+  state.editingClueId = clue?.id || null;
 
-  const src = existingCase || prefill || {};
-  $("modalCaseTitle").value = src.title || "";
-  $("modalCaseCulprit").value = src.culprit || "";
-  $("modalCaseStory").value = src.storyText || "";
-  $("modalCaseSolutionNotes").value = src.solutionNotes || "";
+  $("clueTitleInput").value = clue?.title || "";
+  $("cluePlaceInput").value = clue?.place || "";
+  $("clueDescInput").value = clue?.description || "";
 
-  $("modalCaseChars").value = (src.characters || [])
-    .map((ch) => `${ch.name} | ${ch.role || ""} | ${ch.bio || ""}`)
+  $("btnSaveClue").textContent =
+    clue ? "Salvar Alterações" : "Registrar Evidência";
+
+  elements.addClueForm.classList.remove("hidden");
+
+  $("clueTitleInput").focus();
+}
+
+function editClue(id) {
+  const c = getActiveCase();
+  const clue = c.clues.find(item => item.id === id);
+
+  if (clue) openClueForm(clue);
+}
+
+async function saveClue() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  const title = $("clueTitleInput").value.trim();
+
+  if (!title) {
+    notify("Informe o título da evidência.");
+    return;
+  }
+
+  const id = state.editingClueId;
+  const existing = c.clues.find(item => item.id === id);
+
+  const clue = {
+    id: id || uid(),
+    title,
+    place: $("cluePlaceInput").value.trim(),
+    description: $("clueDescInput").value.trim(),
+    analyzed: existing?.analyzed || false
+  };
+
+  if (existing) {
+    Object.assign(existing, clue);
+  } else {
+    c.clues.push(clue);
+  }
+
+  await persistCase(c);
+
+  elements.addClueForm.classList.add("hidden");
+  state.editingClueId = null;
+
+  renderAll();
+  notify("Evidência registrada.");
+}
+
+async function toggleClue(id) {
+  const c = getActiveCase();
+  const clue = c.clues.find(item => item.id === id);
+
+  if (!clue) return;
+
+  clue.analyzed = !clue.analyzed;
+
+  await persistCase(c);
+
+  renderClues();
+}
+
+async function deleteClue(id) {
+  if (!confirm("Deseja excluir esta evidência?")) return;
+
+  const c = getActiveCase();
+
+  c.clues = c.clues.filter(item => item.id !== id);
+
+  await persistCase(c);
+
+  renderAll();
+  notify("Evidência excluída.");
+}
+
+/* =========================================================
+   MODAL DE CASOS
+========================================================= */
+
+function openCaseModal(caseData = null) {
+  state.editingCaseId = caseData?.id || null;
+
+  $("caseModalTitle").textContent =
+    caseData ? "Editar Caso" : "Novo Caso";
+
+  $("modalCaseTitle").value = caseData?.title || "";
+  $("modalCaseCulprit").value = caseData?.culprit || "";
+  $("modalCaseStory").value = caseData?.story || "";
+
+  $("modalCaseChars").value = (caseData?.characters || [])
+    .map(c => `${c.name} | ${c.role} | ${c.bio}`)
     .join("\n");
 
-  $("modalCaseClues").value = (src.clues || [])
-    .map((cl) => `${cl.title} | ${cl.place || ""} | ${cl.description || ""}`)
+  $("modalCaseClues").value = (caseData?.clues || [])
+    .map(c => `${c.title} | ${c.place} | ${c.description}`)
     .join("\n");
 
-  $("caseModal").classList.add("open");
+  $("modalCaseSolutionNotes").value =
+    caseData?.solutionNotes || "";
+
+  elements.caseModal.classList.add("open");
 }
 
 function closeCaseModal() {
-  $("caseModal").classList.remove("open");
+  elements.caseModal.classList.remove("open");
   state.editingCaseId = null;
+}
+
+function parseCharacters(text, previous = []) {
+  return text.split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const [name, role = "", bio = ""] =
+        line.split("|").map(part => part.trim());
+
+      const existing = previous.find(
+        c => c.name.toLowerCase() === name.toLowerCase()
+      );
+
+      return {
+        id: existing?.id || uid(),
+        name,
+        role,
+        bio,
+        style: existing?.style || "noir",
+        portrait: existing?.portrait ||
+          generateDrawingPortrait(name, "noir")
+      };
+    });
+}
+
+function parseClues(text, previous = []) {
+  return text.split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const [title, place = "", description = ""] =
+        line.split("|").map(part => part.trim());
+
+      const existing = previous.find(
+        c => c.title.toLowerCase() === title.toLowerCase()
+      );
+
+      return {
+        id: existing?.id || uid(),
+        title,
+        place,
+        description,
+        analyzed: existing?.analyzed || false
+      };
+    });
 }
 
 async function saveCaseFromModal() {
   const title = $("modalCaseTitle").value.trim();
+
   if (!title) {
-    showToast("Informe um título para o caso.");
+    notify("Informe o título do caso.");
     return;
   }
 
-  const storyText = $("modalCaseStory").value.trim();
-  const chapters = splitStoryIntoChapters(storyText);
+  const old = state.cases.find(
+    c => c.id === state.editingCaseId
+  );
 
-  const existing = state.editingCaseId
-    ? state.cases.find((c) => c.id === state.editingCaseId)
-    : null;
+  const story = $("modalCaseStory").value.trim();
 
-  const parsedChars = $("modalCaseChars").value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, i) => {
-      const [name, role, bio] = line.split("|").map((s) => s.trim());
-      const prevChar = existing?.characters?.[i];
-      const finalName = name || `Personagem ${i + 1}`;
-      const style = prevChar?.style || "noir";
-      return {
-        id: prevChar?.id || crypto.randomUUID(),
-        name: finalName,
-        role: role || "Envolvido",
-        bio: bio || "",
-        style,
-        portrait: prevChar?.portrait || generateDrawingPortrait(finalName, style)
-      };
-    });
-
-  const parsedClues = $("modalCaseClues").value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, i) => {
-      const [cTitle, place, description] = line.split("|").map((s) => s.trim());
-      const prevClue = existing?.clues?.[i];
-      return {
-        id: prevClue?.id || crypto.randomUUID(),
-        title: cTitle || `Pista ${i + 1}`,
-        place: place || "Geral",
-        description: description || "",
-        found: prevClue?.found || false
-      };
-    });
-
-  const caseObj = {
-    id: existing?.id || crypto.randomUUID(),
+  const caseData = {
+    id: old?.id || uid(),
     title,
     culprit: $("modalCaseCulprit").value.trim(),
+    story,
+    chapters: splitStoryIntoChapters(story),
+    characters: parseCharacters(
+      $("modalCaseChars").value,
+      old?.characters || []
+    ),
+    clues: parseClues(
+      $("modalCaseClues").value,
+      old?.clues || []
+    ),
     solutionNotes: $("modalCaseSolutionNotes").value.trim(),
-    storyText,
-    chapters,
-    characters: parsedChars,
-    clues: parsedClues,
-    updatedAt: new Date().toISOString()
+    createdAt: old?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    accusation: old?.accusation || null
   };
 
-  await persistCase(caseObj);
-  state.activeCaseId = caseObj.id;
+  if (old) {
+    const index = state.cases.findIndex(c => c.id === old.id);
+    state.cases[index] = caseData;
+  } else {
+    state.cases.unshift(caseData);
+  }
+
+  state.activeCaseId = caseData.id;
   state.activeChapterIndex = 0;
+
+  await persistCase(caseData);
+
   closeCaseModal();
   renderAll();
-  showToast("Caso salvo.");
+
+  notify(old ? "Caso atualizado." : "Novo caso criado.");
 }
 
-$("pdfInput").addEventListener("change", handlePdfUpload);
-$("btnNewCase").addEventListener("click", () => openCaseModal());
-$("btnEmptyNewCase").addEventListener("click", () => openCaseModal());
-$("btnCloseCaseModal").addEventListener("click", closeCaseModal);
-$("btnCancelCaseModal").addEventListener("click", closeCaseModal);
-$("btnSaveCaseModal").addEventListener("click", saveCaseFromModal);
-
-$("btnEditCase").addEventListener("click", () => {
+async function deleteActiveCase() {
   const c = getActiveCase();
-  if (c) openCaseModal(c);
-});
 
-$("btnDeleteCase").addEventListener("click", () => {
-  const c = getActiveCase();
-  if (c && confirm(`Excluir o caso "${c.title}"?`)) {
-    deleteCase(c.id);
+  if (!c) return;
+
+  if (!confirm(`Deseja excluir o caso "${c.title}"?`)) {
+    return;
   }
-});
 
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    const tab = btn.dataset.tab;
-    ["story", "characters", "clues", "solution"].forEach((name) => {
-      $(`tab-${name}`).classList.toggle("hidden", name !== tab);
+  state.cases = state.cases.filter(item => item.id !== c.id);
+
+  if (firebaseReady) {
+    try {
+      await deleteDoc(doc(db, COLLECTION_NAME, c.id));
+    } catch (error) {
+      console.error(error);
+      notify("Excluído localmente, mas houve erro na nuvem.");
+    }
+  }
+
+  state.activeCaseId = state.cases[0]?.id || null;
+  state.activeChapterIndex = 0;
+
+  saveLocal();
+  renderAll();
+
+  notify("Caso excluído.");
+}
+
+/* =========================================================
+   CAPÍTULOS: ADICIONAR E NAVEGAR
+========================================================= */
+
+async function addChapter() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  const title = prompt("Título do novo capítulo:");
+
+  if (!title?.trim()) return;
+
+  const content = prompt("Conteúdo do capítulo:");
+
+  c.chapters = getChapters(c);
+
+  c.chapters.push({
+    id: uid(),
+    title: title.trim(),
+    content: content?.trim() || ""
+  });
+
+  state.activeChapterIndex = c.chapters.length - 1;
+
+  await persistCase(c);
+
+  renderAll();
+}
+
+/* =========================================================
+   SOLUÇÃO
+========================================================= */
+
+async function verifySolution() {
+  const c = getActiveCase();
+
+  if (!c) return;
+
+  const accused = $("accusedInput").value.trim();
+  const deduction = $("deductionInput").value.trim();
+
+  if (!accused) {
+    notify("Informe quem você acusa.");
+    return;
+  }
+
+  if (!deduction) {
+    notify("Apresente sua fundamentação.");
+    return;
+  }
+
+  c.accusation = {
+    accused,
+    deduction,
+    date: new Date().toISOString()
+  };
+
+  const correct =
+    c.culprit.trim().toLowerCase() === accused.toLowerCase();
+
+  elements.solutionResult.classList.remove("correct", "incorrect");
+
+  if (correct) {
+    elements.solutionResult.classList.add("correct");
+
+    elements.solutionResult.innerHTML = `
+      <h3>✓ Caso solucionado!</h3>
+      <p>Sua acusação está correta.</p>
+      <p>${escapeHTML(c.solutionNotes || "A investigação foi concluída com sucesso.")}</p>
+    `;
+  } else {
+    elements.solutionResult.classList.add("incorrect");
+
+    elements.solutionResult.innerHTML = `
+      <h3>✕ Acusação incorreta</h3>
+      <p>As evidências ainda não apontam para essa conclusão.</p>
+      <p>Revise os depoimentos e as pistas antes de tentar novamente.</p>
+    `;
+  }
+
+  await persistCase(c);
+}
+
+/* =========================================================
+   IMPORTAÇÃO DE PDF
+========================================================= */
+
+function parsePdfTextToCase(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  const characters = [];
+  const clues = [];
+
+  let culprit = "";
+  let solutionNotes = "";
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    const characterMatch = line.match(
+      /^(personagem|suspeito|testemunha|v[ií]tima|detetive)\s*:\s*(.+)$/i
+    );
+
+    const clueMatch = line.match(
+      /^(pista|evid[eê]ncia|prova)\s*:\s*(.+)$/i
+    );
+
+    const culpritMatch = line.match(
+      /^(culpado|assassino|criminoso)\s*:\s*(.+)$/i
+    );
+
+    if (characterMatch) {
+      characters.push({
+        id: uid(),
+        name: characterMatch[2],
+        role: characterMatch[1],
+        bio: "",
+        style: "noir",
+        portrait: generateDrawingPortrait(characterMatch[2], "noir")
+      });
+    }
+
+    if (clueMatch) {
+      clues.push({
+        id: uid(),
+        title: clueMatch[2],
+        place: "",
+        description: "",
+        analyzed: false
+      });
+    }
+
+    if (culpritMatch) {
+      culprit = culpritMatch[2];
+    }
+
+    if (/^(solu[cç][aã]o|explica[cç][aã]o final)\s*:/i.test(line)) {
+      solutionNotes = lines.slice(i + 1).join("\n");
+    }
+  }
+
+  const title = lines[0]?.slice(0, 100) || "Caso importado";
+
+  return {
+    id: uid(),
+    title,
+    culprit,
+    story: text,
+    chapters: splitStoryIntoChapters(text),
+    characters,
+    clues,
+    solutionNotes,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    accusation: null
+  };
+}
+
+async function handlePdfUpload(file) {
+  if (!file) return;
+
+  if (file.type !== "application/pdf") {
+    notify("Selecione um arquivo PDF válido.");
+    return;
+  }
+
+  if (!window.pdfjsLib) {
+    notify("Biblioteca PDF.js não carregada.");
+    return;
+  }
+
+  try {
+    notify("Lendo documento PDF...");
+
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const buffer = await file.arrayBuffer();
+
+    const pdf = await window.pdfjsLib.getDocument({
+      data: buffer
+    }).promise;
+
+    const pages = [];
+
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+
+      let previousY = null;
+      let pageText = "";
+
+      for (const item of content.items) {
+        const y = item.transform?.[5];
+
+        if (previousY !== null && Math.abs(y - previousY) > 4) {
+          pageText += "\n";
+        }
+
+        pageText += item.str + " ";
+
+        previousY = y;
+      }
+
+      pages.push(pageText);
+    }
+
+    const text = pages.join("\n\n").trim();
+
+    if (!text) {
+      notify("Não foi possível extrair texto deste PDF.");
+      return;
+    }
+
+    const imported = parsePdfTextToCase(text);
+
+    state.cases.unshift(imported);
+    state.activeCaseId = imported.id;
+    state.activeChapterIndex = 0;
+
+    await persistCase(imported);
+
+    renderAll();
+
+    notify("Dossiê importado com sucesso!");
+
+  } catch (error) {
+    console.error("Erro na importação:", error);
+    notify("Não foi possível ler o PDF.");
+  } finally {
+    elements.pdfInput.value = "";
+  }
+}
+
+/* =========================================================
+   ABAS
+========================================================= */
+
+function switchTab(tab) {
+  document.querySelectorAll(".tab-btn").forEach(button => {
+    button.classList.toggle(
+      "active",
+      button.dataset.tab === tab
+    );
+  });
+
+  document.querySelectorAll("#caseWorkspace .panel").forEach(panel => {
+    panel.classList.add("hidden");
+  });
+
+  const target = $(`tab-${tab}`);
+
+  if (target) target.classList.remove("hidden");
+}
+
+/* =========================================================
+   EVENTOS
+========================================================= */
+
+function bindEvents() {
+  $("btnNewCase").onclick = () => openCaseModal();
+  $("btnEmptyNewCase").onclick = () => openCaseModal();
+
+  $("btnEditCase").onclick = () => {
+    const c = getActiveCase();
+    if (c) openCaseModal(c);
+  };
+
+  $("btnDeleteCase").onclick = deleteActiveCase;
+
+  $("btnCloseCaseModal").onclick = closeCaseModal;
+  $("btnCancelCaseModal").onclick = closeCaseModal;
+  $("btnSaveCaseModal").onclick = saveCaseFromModal;
+
+  elements.caseModal.addEventListener("click", event => {
+    if (event.target === elements.caseModal) {
+      closeCaseModal();
+    }
+  });
+
+  $("btnPrevChapter").onclick = () => {
+    if (state.activeChapterIndex > 0) {
+      state.activeChapterIndex--;
+      renderStoryTab();
+    }
+  };
+
+  $("btnNextChapter").onclick = () => {
+    const c = getActiveCase();
+
+    if (c && state.activeChapterIndex < getChapters(c).length - 1) {
+      state.activeChapterIndex++;
+      renderStoryTab();
+    }
+  };
+
+  $("btnAddChapter").onclick = addChapter;
+
+  $("btnOpenAddChar").onclick = () => openCharacterForm();
+
+  $("btnCancelChar").onclick = () => {
+    elements.addCharForm.classList.add("hidden");
+    state.editingCharacterId = null;
+  };
+
+  $("btnSaveChar").onclick = saveCharacter;
+
+  $("btnOpenAddClue").onclick = () => openClueForm();
+
+  $("btnCancelClue").onclick = () => {
+    elements.addClueForm.classList.add("hidden");
+    state.editingClueId = null;
+  };
+
+  $("btnSaveClue").onclick = saveClue;
+
+  $("btnVerifySolution").onclick = verifySolution;
+
+  elements.pdfInput.addEventListener("change", event => {
+    handlePdfUpload(event.target.files[0]);
+  });
+
+  document.querySelectorAll(".tab-btn").forEach(button => {
+    button.addEventListener("click", () => {
+      switchTab(button.dataset.tab);
     });
   });
-});
 
-$("btnPrevChapter").addEventListener("click", () => {
-  if (state.activeChapterIndex > 0) {
-    state.activeChapterIndex--;
-    renderStoryTab(getActiveCase());
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      closeCaseModal();
+    }
+  });
+}
+
+/* =========================================================
+   INICIALIZAÇÃO
+========================================================= */
+
+async function init() {
+  bindEvents();
+
+  state.cases = JSON.parse(
+    localStorage.getItem(LOCAL_KEY) || "[]"
+  );
+
+  if (state.cases.length) {
+    state.activeCaseId = state.cases[0].id;
   }
-});
 
-$("btnNextChapter").addEventListener("click", () => {
-  const c = getActiveCase();
-  if (!c) return;
-  if (state.activeChapterIndex < (c.chapters || []).length - 1) {
-    state.activeChapterIndex++;
-    renderStoryTab(c);
-  }
-});
-
-$("btnAddChapter").addEventListener("click", async () => {
-  const c = getActiveCase();
-  if (!c) return;
-  const chTitle = prompt("Título do novo capítulo/parte:");
-  if (!chTitle) return;
-  const chText = prompt("Texto da história para este capítulo:");
-  if (!chText) return;
-  c.chapters = c.chapters || [];
-  c.chapters.push({ title: chTitle.trim(), content: chText.trim() });
-  c.storyText = (c.storyText ? c.storyText + "\n\n" : "") + `${chTitle.trim()}\n${chText.trim()}`;
-  state.activeChapterIndex = c.chapters.length - 1;
-  await persistCase(c);
   renderAll();
-  showToast("Capítulo adicionado.");
-});
 
-$("btnOpenAddChar").addEventListener("click", () => $("addCharForm").classList.remove("hidden"));
-$("btnCancelChar").addEventListener("click", () => $("addCharForm").classList.add("hidden"));
+  await initFirebase();
+}
 
-$("btnSaveChar").addEventListener("click", async () => {
-  const c = getActiveCase();
-  const name = $("charNameInput").value.trim();
-  if (!c || !name) {
-    showToast("Digite o nome do personagem.");
-    return;
-  }
-  const style = $("charStyleInput").value;
-  c.characters = c.characters || [];
-  c.characters.push({
-    id: crypto.randomUUID(),
-    name,
-    role: $("charRoleInput").value.trim() || "Suspeito",
-    bio: $("charBioInput").value.trim(),
-    style,
-    portrait: generateDrawingPortrait(name, style)
-  });
-  await persistCase(c);
-  $("charNameInput").value = "";
-  $("charRoleInput").value = "";
-  $("charBioInput").value = "";
-  $("addCharForm").classList.add("hidden");
-  renderWorkspace();
-  showToast("Personagem adicionado.");
-});
-
-$("btnOpenAddClue").addEventListener("click", () => $("addClueForm").classList.remove("hidden"));
-$("btnCancelClue").addEventListener("click", () => $("addClueForm").classList.add("hidden"));
-
-$("btnSaveClue").addEventListener("click", async () => {
-  const c = getActiveCase();
-  const title = $("clueTitleInput").value.trim();
-  if (!c || !title) {
-    showToast("Digite o título da pista.");
-    return;
-  }
-  c.clues = c.clues || [];
-  c.clues.push({
-    id: crypto.randomUUID(),
-    title,
-    place: $("cluePlaceInput").value.trim() || "Local do crime",
-    description: $("clueDescInput").value.trim(),
-    found: false
-  });
-  await persistCase(c);
-  $("clueTitleInput").value = "";
-  $("cluePlaceInput").value = "";
-  $("clueDescInput").value = "";
-  $("addClueForm").classList.add("hidden");
-  renderWorkspace();
-  showToast("Pista adicionada.");
-});
-
-$("btnVerifySolution").addEventListener("click", () => {
-  const c = getActiveCase();
-  if (!c) return;
-  const guess = $("accusedInput").value.trim().toLowerCase();
-  const official = (c.culprit || "").trim().toLowerCase();
-  const box = $("solutionResult");
-  box.style.display = "block";
-
-  if (!official) {
-    box.innerHTML = `<strong>Solução oficial não cadastrada neste caso.</strong><p style="color: var(--text-muted); margin-top: 6px;">${escapeHtml(c.solutionNotes || "Edite o caso para preencher o culpado oficial e o desfecho.")}</p>`;
-    return;
-  }
-
-  const match = guess && (official.includes(guess) || guess.includes(official));
-  box.innerHTML = `
-    <strong style="color: ${match ? "var(--success)" : "var(--accent)"};">
-      ${match ? "Caso Resolvido! Acusação compatível com o culpado." : `Culpado oficial: ${escapeHtml(c.culprit)}`}
-    </strong>
-    <p style="color: var(--text-muted); margin-top: 8px;">${escapeHtml(c.solutionNotes || "Sem detalhes adicionais.")}</p>
-  `;
-});
-
-initFirebase();
-loadCases();
+init();
